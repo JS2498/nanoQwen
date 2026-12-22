@@ -1,0 +1,65 @@
+"""Kaggle runner template. Rendered by kaggle/launch.sh (do not run locally).
+
+Clones nanoQwen at a fixed ref, runs ONE job script from kaggle/jobs/, and keeps
+logs + provenance in /kaggle/working/out so every result traces to a commit.
+Secrets (WANDB_API_KEY, HF_TOKEN) come from Kaggle Secrets, never from code.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+REPO = "https://github.com/JS2498/nanoQwen"
+REF = "__REF__"
+JOB = "__JOB__"
+
+WORK = pathlib.Path("/kaggle/working")
+OUT = WORK / "out"
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def sh(cmd: str, check: bool = True) -> int:
+    print(f"$ {cmd}", flush=True)
+    rc = subprocess.run(cmd, shell=True).returncode
+    if check and rc != 0:
+        sys.exit(rc)
+    return rc
+
+
+# Optional secrets: Kaggle UI > Add-ons > Secrets, then attach to this notebook.
+# Values are put in the environment and never printed.
+try:
+    from kaggle_secrets import UserSecretsClient
+
+    for name in ("WANDB_API_KEY", "HF_TOKEN"):
+        try:
+            os.environ[name] = UserSecretsClient().get_secret(name)
+            print(f"secret {name}: set")
+        except Exception:
+            print(f"secret {name}: not set")
+except ImportError:
+    print("kaggle_secrets not available")
+
+repo = WORK / "nanoQwen"
+sh(f"git clone {REPO} {repo}")
+sh(f"git -C {repo} checkout {REF}")
+commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+started = time.time()
+(OUT / "provenance.json").write_text(
+    json.dumps({"repo": REPO, "ref": REF, "commit": commit, "job": JOB, "started_unix": started}, indent=2)
+)
+
+os.chdir(repo)
+# torch is preinstalled on Kaggle. Add what the repo imports; no editable install needed.
+sh("pip install -q wandb datasets accelerate transformers", check=False)
+os.environ["PYTHONPATH"] = str(repo) + os.pathsep + os.environ.get("PYTHONPATH", "")
+os.environ["NANOQWEN_OUT"] = str(OUT)
+
+rc = sh(f"bash kaggle/jobs/{JOB}.sh 2>&1 | tee {OUT}/job.log; exit ${{PIPESTATUS[0]}}", check=False)
+(OUT / "result.json").write_text(
+    json.dumps({"job": JOB, "commit": commit, "exit_code": rc, "seconds": round(time.time() - started, 1)}, indent=2)
+)
+print(f"job {JOB} finished with exit code {rc}")
+sys.exit(rc)
