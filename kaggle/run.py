@@ -30,15 +30,25 @@ def sh(cmd: str, check: bool = True) -> int:
 
 # Optional secrets: Kaggle UI > Add-ons > Secrets, then attach to this notebook.
 # Values are put in the environment and never printed.
+# env var -> Kaggle secret labels to try, in order (first one found wins)
+SECRETS = {
+    "WANDB_API_KEY": ["WANDB_API_KEY", "W&B", "WANDB", "wandb"],
+    "HF_TOKEN": ["HF_TOKEN", "HF_readonly", "HF"],
+}
 try:
     from kaggle_secrets import UserSecretsClient
 
-    for name in ("WANDB_API_KEY", "HF_TOKEN"):
-        try:
-            os.environ[name] = UserSecretsClient().get_secret(name)
-            print(f"secret {name}: set")
-        except Exception:
-            print(f"secret {name}: not set")
+    client = UserSecretsClient()
+    for env_name, labels in SECRETS.items():
+        for label in labels:
+            try:
+                os.environ[env_name] = client.get_secret(label)
+                print(f"secret {env_name}: set (from label '{label}')")
+                break
+            except Exception:
+                continue
+        else:
+            print(f"secret {env_name}: not set")
 except ImportError:
     print("kaggle_secrets not available")
 
