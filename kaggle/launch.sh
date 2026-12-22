@@ -2,13 +2,15 @@
 # Usage: kaggle/launch.sh <job> [ref]        e.g. kaggle/launch.sh smoke
 # Pushes a Kaggle kernel that clones nanoQwen at <ref> and runs kaggle/jobs/<job>.sh.
 # Nothing runs locally. The ref must already be pushed to GitHub.
-# Optional env: KAGGLE_DATASETS="owner/ds1,owner/ds2"   KAGGLE_SLUG=nanoqwen-runner
+# Optional env: WANDB_ONLINE=1   KAGGLE_DATASETS="owner/ds1,owner/ds2"   KAGGLE_SLUG=nanoqwen-runner
 set -euo pipefail
 
 job="${1:?usage: kaggle/launch.sh <job> [ref]}"
 ref="${2:-$(git rev-parse HEAD)}"
 slug="${KAGGLE_SLUG:-nanoqwen-runner}"
 datasets="${KAGGLE_DATASETS:-}"
+# WANDB_ONLINE=1 attaches the private key dataset (see kaggle/README.md)
+if [ "${WANDB_ONLINE:-0}" = "1" ]; then datasets="${datasets:+$datasets,}${KAGGLE_SECRETS_DATASET:-jayanths21/nanoqwen-secrets}"; fi
 root="$(git rev-parse --show-toplevel)"
 
 sha="$(git rev-parse "$ref")"

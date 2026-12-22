@@ -2,7 +2,7 @@
 
 Clones nanoQwen at a fixed ref, runs ONE job script from kaggle/jobs/, and keeps
 logs + provenance in /kaggle/working/out so every result traces to a commit.
-No secrets are used: Kaggle Secrets cannot be attached to CLI-pushed kernels, so W&B runs offline.
+The W&B key (optional) comes from a private dataset, never from code or logs.
 """
 import json
 import os
@@ -28,12 +28,20 @@ def sh(cmd: str, check: bool = True) -> int:
     return rc
 
 
-# Secrets cannot be attached to CLI-pushed kernels (no field in kernel-metadata.json).
-# Without a key, W&B logs offline into out/wandb; sync later from the laptop:
+# W&B key: Kaggle Secrets cannot be attached to CLI-pushed kernels, so launch.sh can attach a
+# PRIVATE dataset holding one file named wandb_api_key. The value is read into the environment
+# and never printed. Without it, W&B logs offline and is synced later from the laptop:
 #   wandb sync kaggle_out/<job>/out/wandb/offline-run-*
-if "WANDB_API_KEY" not in os.environ:
+import glob
+
+key_files = glob.glob("/kaggle/input/**/wandb_api_key", recursive=True)
+if key_files:
+    os.environ["WANDB_API_KEY"] = pathlib.Path(key_files[0]).read_text().strip()
+    os.environ["WANDB_MODE"] = "online"
+    print("W&B: key found, online mode")
+else:
     os.environ["WANDB_MODE"] = "offline"
-    print("WANDB_MODE=offline (no key); logs go to out/wandb")
+    print("W&B: no key file, offline mode (logs in out/wandb)")
 os.environ["WANDB_DIR"] = str(OUT)
 
 repo = pathlib.Path("/tmp/nanoQwen")  # outside /kaggle/working so it is not shipped back as output
