@@ -45,7 +45,9 @@ try:
                 os.environ[env_name] = client.get_secret(label)
                 print(f"secret {env_name}: set (from label '{label}')")
                 break
-            except Exception:
+            except Exception as e:
+                # type and message only; never the value
+                print(f"  label '{label}': {type(e).__name__}: {str(e)[:120]}")
                 continue
         else:
             print(f"secret {env_name}: not set")
