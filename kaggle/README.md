@@ -4,11 +4,14 @@ Nothing here runs locally. The laptop only pushes a kernel and reads results.
 
 ## One-time
 - `kaggle` CLI authenticated (`kaggle kernels list --mine` works).
-- No secrets on Kaggle. CLI-pushed kernels cannot attach Kaggle Secrets (the secrets
-  service returns ConnectionError; kernel-metadata.json has no secrets field), so W&B runs
-  in offline mode and is synced from the laptop:
-  `wandb sync kaggle_out/<job>/out/wandb/offline-run-*`. HF token is not needed (public data/models).
-  Never put keys in code or notebooks.
+- W&B key: Kaggle Secrets cannot be attached to CLI-pushed kernels (the secrets service
+  returns ConnectionError and kernel-metadata.json has no secrets field). Instead the key lives in a
+  PRIVATE Kaggle dataset `jayanths21/nanoqwen-secrets` holding one file, `wandb_api_key`.
+  - Online W&B: `WANDB_ONLINE=1 kaggle/launch.sh <job>`. Never make that dataset public;
+    if you do, rotate the key at once.
+  - Without WANDB_ONLINE the run logs offline: `wandb sync kaggle_out/<job>/out/wandb/offline-run-*`.
+  - Create/update the file locally, outside the repo (~/kaggle-secrets/nanoqwen-secrets/), never in git.
+  - HF token is not needed (public data and models).
 
 ## Each run
 1. Add or edit `kaggle/jobs/<job>.sh`, commit, and push to GitHub (check `git log --format=%ae`).
