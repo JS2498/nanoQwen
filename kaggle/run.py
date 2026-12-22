@@ -22,7 +22,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 def sh(cmd: str, check: bool = True) -> int:
     print(f"$ {cmd}", flush=True)
-    rc = subprocess.run(cmd, shell=True).returncode
+    rc = subprocess.run(cmd, shell=True, executable="/bin/bash").returncode
     if check and rc != 0:
         sys.exit(rc)
     return rc
@@ -42,7 +42,7 @@ try:
 except ImportError:
     print("kaggle_secrets not available")
 
-repo = WORK / "nanoQwen"
+repo = pathlib.Path("/tmp/nanoQwen")  # outside /kaggle/working so it is not shipped back as output
 sh(f"git clone {REPO} {repo}")
 sh(f"git -C {repo} checkout {REF}")
 commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
