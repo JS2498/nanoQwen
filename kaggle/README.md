@@ -4,8 +4,11 @@ Nothing here runs locally. The laptop only pushes a kernel and reads results.
 
 ## One-time
 - `kaggle` CLI authenticated (`kaggle kernels list --mine` works).
-- Kaggle Secrets (web UI: notebook > Add-ons > Secrets), attach to the kernel:
-  `WANDB_API_KEY`, optionally `HF_TOKEN`. Never put keys in code or notebooks.
+- No secrets on Kaggle. CLI-pushed kernels cannot attach Kaggle Secrets (the secrets
+  service returns ConnectionError; kernel-metadata.json has no secrets field), so W&B runs
+  in offline mode and is synced from the laptop:
+  `wandb sync kaggle_out/<job>/out/wandb/offline-run-*`. HF token is not needed (public data/models).
+  Never put keys in code or notebooks.
 
 ## Each run
 1. Add or edit `kaggle/jobs/<job>.sh`, commit, and push to GitHub (check `git log --format=%ae`).

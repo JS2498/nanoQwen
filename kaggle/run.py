@@ -54,6 +54,14 @@ try:
 except ImportError:
     print("kaggle_secrets not available")
 
+# Secrets cannot be attached to CLI-pushed kernels (no field in kernel-metadata.json).
+# Without a key, W&B logs offline into out/wandb; sync later from the laptop:
+#   wandb sync kaggle_out/<job>/out/wandb/offline-run-*
+if "WANDB_API_KEY" not in os.environ:
+    os.environ["WANDB_MODE"] = "offline"
+    print("WANDB_MODE=offline (no key); logs go to out/wandb")
+os.environ["WANDB_DIR"] = str(OUT)
+
 repo = pathlib.Path("/tmp/nanoQwen")  # outside /kaggle/working so it is not shipped back as output
 sh(f"git clone {REPO} {repo}")
 sh(f"git -C {repo} checkout {REF}")
