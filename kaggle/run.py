@@ -2,7 +2,7 @@
 
 Clones nanoQwen at a fixed ref, runs ONE job script from kaggle/jobs/, and keeps
 logs + provenance in /kaggle/working/out so every result traces to a commit.
-Secrets (WANDB_API_KEY, HF_TOKEN) come from Kaggle Secrets, never from code.
+No secrets are used: Kaggle Secrets cannot be attached to CLI-pushed kernels, so W&B runs offline.
 """
 import json
 import os
@@ -27,32 +27,6 @@ def sh(cmd: str, check: bool = True) -> int:
         sys.exit(rc)
     return rc
 
-
-# Optional secrets: Kaggle UI > Add-ons > Secrets, then attach to this notebook.
-# Values are put in the environment and never printed.
-# env var -> Kaggle secret labels to try, in order (first one found wins)
-SECRETS = {
-    "WANDB_API_KEY": ["WANDB_API_KEY", "W&B", "WANDB", "wandb"],
-    "HF_TOKEN": ["HF_TOKEN", "HF_readonly", "HF"],
-}
-try:
-    from kaggle_secrets import UserSecretsClient
-
-    client = UserSecretsClient()
-    for env_name, labels in SECRETS.items():
-        for label in labels:
-            try:
-                os.environ[env_name] = client.get_secret(label)
-                print(f"secret {env_name}: set (from label '{label}')")
-                break
-            except Exception as e:
-                # type and message only; never the value
-                print(f"  label '{label}': {type(e).__name__}: {str(e)[:120]}")
-                continue
-        else:
-            print(f"secret {env_name}: not set")
-except ImportError:
-    print("kaggle_secrets not available")
 
 # Secrets cannot be attached to CLI-pushed kernels (no field in kernel-metadata.json).
 # Without a key, W&B logs offline into out/wandb; sync later from the laptop:
