@@ -348,7 +348,7 @@ def train(args: argparse.Namespace) -> None:
         raise ValueError("save_interval must be > 0")
 
 
-    if args.arch == "gpt2" and args.n_kv_head is True:
+    if args.arch == "gpt2" and args.use_kv_cache is True:
         raise ValueError("n_kv_head is not applicable for GPT2 architecture. Please remove it from the arguments.")
 
     distributed, rank, local_rank, world_size = setup_distributed()
