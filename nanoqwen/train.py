@@ -2,14 +2,15 @@ import argparse
 import time
 from pathlib import Path
 import math
-
 import torch
 
 from nanoqwen.data import HFTokenDataModule
 from nanoqwen.qwen3 import Qwen, QwenConfig
+from nanoqwen.gpt2 import GPT2, GPTConfig
 
 import os
 import contextlib
+import inspect
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 
@@ -307,12 +308,48 @@ def estimate_val_loss(
     return mean_loss, ppl
 
 
+def configure_optimizers(model, weight_decay, learning_rate, device):
+
+    # get all the params that require gradient
+    param_dict = {pn: p for pn, p in model.named_parameters()}
+    param_dict = {pn: p for pn, p in param_dict.items() if p.requires_grad}
+
+    # weight decay is applied only to params that are related to transformations
+    # and not bias terms or layer norms
+    decay_params = [p for n, p in param_dict.items() if p.dim() >= 2]
+    nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2]
+
+    optim_groups = [
+        {'params': decay_params, 'weight_decay': weight_decay},
+        {'params': nodecay_params, 'weight_decay': 0.0}
+    ]
+
+    # count of params for our reference
+    num_decay_params = sum(p.numel() for p in decay_params)
+    num_nodecay_params = sum(p.numel() for p in nodecay_params)
+
+    print(f"num decayed parameter tensors: {len(decay_params)} with {num_decay_params} parameters")
+    print(f"num non-decayed parameter tensors: {len(nodecay_params)} with {num_nodecay_params} parameters")
+
+    # adamw has fused version which runs faster on GPU
+    fused_available = 'fused' in inspect.signature(torch.optim.AdamW).parameters
+
+    use_fused = fused_available and 'cuda' in device
+    print(f"using fused adamw: {use_fused}")
+    optimizer = torch.optim.AdamW(optim_groups, lr=learning_rate, betas=(0.9, 0.95), eps=1e-8, fused=use_fused)
+
+    return optimizer
+
+
 def train(args: argparse.Namespace) -> None:
     if args.log_interval <= 0:
         raise ValueError("log_interval must be > 0")
     if args.save_interval <= 0:
         raise ValueError("save_interval must be > 0")
 
+
+    if args.arch == "gpt2" and args.n_kv_head is True:
+        raise ValueError("n_kv_head is not applicable for GPT2 architecture. Please remove it from the arguments.")
 
     distributed, rank, local_rank, world_size = setup_distributed()
     master_process = (rank == 0) if distributed else True
@@ -368,27 +405,39 @@ def train(args: argparse.Namespace) -> None:
             rebuild_token_cache=args.rebuild_token_cache,
         )
 
-    config = QwenConfig(
-        max_position_embeddings=args.block_size,
-        vocab_size=dm.vocab_size,
-        hidden_size=args.hidden_size,
-        n_head=args.n_head,
-        n_layer=args.n_layer,
-        n_kv_head=args.n_kv_head,
-        head_dim=args.head_dim,
-    )
-    model = Qwen(config).to(device)
+    if args.arch == "qwen3":
+        config = QwenConfig(
+            max_position_embeddings=args.block_size,
+            vocab_size=dm.vocab_size,
+            hidden_size=args.hidden_size,
+            n_head=args.n_head,
+            n_layer=args.n_layer,
+            n_kv_head=args.n_kv_head,
+            head_dim=args.head_dim,
+        )
+        model = Qwen(config).to(device)
+    else:
+        config = GPTConfig(
+            max_position_embeddings=args.block_size,
+            vocab_size=dm.vocab_size,
+            hidden_size=args.hidden_size,
+            n_head=args.n_head,
+            n_layer=args.n_layer,
+        )
+        model = GPT2(config).to(device)
+        
     if args.use_compile:
         model = torch.compile(model)
 
 
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=args.learning_rate,
-        betas=(0.9, 0.95),
-        eps=1e-8,
-        foreach=False,
-    )
+    # optimizer = torch.optim.AdamW(
+    #     model.parameters(),
+    #     lr=args.learning_rate,
+    #     betas=(0.9, 0.95),
+    #     eps=1e-8,
+    #     foreach=False,
+    # )
+    optimizer = configure_optimizers(model, args.weight_decay, args.learning_rate, device)
 
     step_digits = len(str(args.max_steps))
     start_step = 0
@@ -592,6 +641,7 @@ def train(args: argparse.Namespace) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train nanoQwen from scratch on a local text file")
     parser.add_argument("--model-name", type=str, default="Qwen/Qwen3-0.6B", help="HF model name for tokenizer")
+    parser.add_argument("--arch", type=str, default="qwen3", choices=["qwen3", "gpt2"], help="Model architecture")
     parser.add_argument("--data-dir", type=str, default="data")
     parser.add_argument("--file-name", type=str, default=None, help="Deprecated alias for --train-file-name")
     parser.add_argument("--train-file-name", type=str, default="input.txt")
@@ -612,6 +662,7 @@ if __name__ == "__main__":
     parser.add_argument("--resume-from", type=str, default=None)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--warmup-steps", type=int, default=20)
+    parser.add_argument("--weight-decay", type=float, default=0.1)
 
     parser.add_argument("--lr-scheduler", type=str, default="cosine", choices=["constant", "cosine"])
     parser.add_argument("--min-lr-ratio", type=float, default=0.1)
