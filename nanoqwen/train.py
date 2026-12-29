@@ -349,7 +349,7 @@ def train(args: argparse.Namespace) -> None:
 
 
     if args.arch == "gpt2" and args.use_kv_cache is True:
-        raise ValueError("n_kv_head is not applicable for GPT2 architecture. Please remove it from the arguments.")
+        raise ValueError("kv_cache is not applicable for GPT2 architecture. Please remove it from the arguments.")
 
     distributed, rank, local_rank, world_size = setup_distributed()
     master_process = (rank == 0) if distributed else True
@@ -438,6 +438,8 @@ def train(args: argparse.Namespace) -> None:
     #     foreach=False,
     # )
     optimizer = configure_optimizers(model, args.weight_decay, args.learning_rate, device)
+
+    scaler = torch.amp.GradScaler("cuda", enabled=(device=="cuda" and args.use_amp))
 
     step_digits = len(str(args.max_steps))
     start_step = 0
@@ -535,12 +537,16 @@ def train(args: argparse.Namespace) -> None:
                 # toggle the switch to average the gradients only for the last gradient accumulation step
                 model.require_backward_grad_sync = (micro_step == args.grad_accum_steps - 1)
 
-            loss.backward() # all_reduce is applied only on the last micro_step when require_backward_grad_sync is True
+            # all_reduce is applied only on the last micro_step when require_backward_grad_sync is True
+            scaler.scale(loss).backward()  # scale the loss for mixed precision training
+            # loss.backward() 
 
         
         if distributed:
             dist.all_reduce(train_loss, op=dist.ReduceOp.AVG)
-        optimizer.step()
+        # optimizer.step()
+        scaler.step(optimizer)
+        scaler.update()
 
 
         # without gradient accumulation

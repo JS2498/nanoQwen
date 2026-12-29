@@ -151,7 +151,7 @@ class GPT2(nn.Module):
 
         if targets is not None:
             loss = F.cross_entropy(
-                logits.view(-1, logits.size(-1)), targets.view(-1)
+                logits.view(-1, logits.size(-1)), targets.reshape(-1)
             )  # logits: (B*T, vocab_size)
 
         return logits, loss
