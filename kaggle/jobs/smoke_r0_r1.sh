@@ -14,8 +14,19 @@ for i in range(torch.cuda.device_count()):
 EOF
 echo "== Inputs =="; ls /kaggle/input 2>&1 | head
 echo "== Smoke tests =="
-echo "[$(date +%T)] download"
-timeout 20m python scripts/download_dataset.py --out "data/fineweb_edu_20k.txt" --dataset HuggingFaceFW/fineweb-edu --name sample-10BT --streaming --max-samples 20000
+echo "[$(date +%T)] data"
+# Prefer an attached Kaggle dataset holding fineweb_edu.txt (one doc per line, e.g.
+# KAGGLE_DATASETS=jayanths21/fineweb-edu); otherwise stream 20k docs from Hugging Face.
+mkdir -p data
+src="$(find /kaggle/input -name fineweb_edu.txt 2>/dev/null | head -1 || true)"
+if [ -n "$src" ]; then
+  echo "using attached dataset: $src"
+  head -n 20000 "$src" > data/fineweb_edu_20k.txt
+else
+  echo "no attached dataset; downloading from Hugging Face"
+  timeout 20m python scripts/download_dataset.py --out "data/fineweb_edu_20k.txt" --dataset HuggingFaceFW/fineweb-edu --name sample-10BT --streaming --max-samples 20000
+fi
+wc -l data/fineweb_edu_20k.txt
 echo "[$(date +%T)] R0 train"
 timeout 30m python -m nanoqwen.train --arch gpt2 --tokenizer-name gpt2 --train-file-name "fineweb_edu_20k.txt" --seed 42 --hidden-size 768 --n-layer 12 --n-head 12 --block-size 1024 --use-amp --max-steps 100 --minibatch-size 8 --save-interval 50 --eval-iters 20 --checkpoint-dir /tmp/ckpt_r0  2>&1 | tee "$NANOQWEN_OUT/r0.log"
 ls -lh /tmp/ckpt_r0 | head
