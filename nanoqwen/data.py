@@ -95,6 +95,12 @@ class HFTokenDataModule:
 
         if (not rebuild) and bin_path.exists() and meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            # The file name can lose the tokenizer name (with_suffix eats ".gpt2"), so check the meta.
+            if meta.get("tokenizer") != self.tokenizer.name_or_path:
+                raise ValueError(
+                    f"Token cache {bin_path} was built with tokenizer {meta.get('tokenizer')!r}, "
+                    f"not {self.tokenizer.name_or_path!r}. Use another --token-cache-dir or --rebuild-token-cache."
+                )
             return bin_path, int(meta["num_tokens"])
 
         newline_ids = self.tokenizer.encode("\n", add_special_tokens=False)
