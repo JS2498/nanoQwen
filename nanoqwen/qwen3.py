@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-import math
 from typing import Optional, Tuple, List
 
 import torch
@@ -143,10 +142,6 @@ class CausalSelfAttention(nn.Module):
 
         # not required for SPDA
         # att = (q @ k_attn.transpose(-2, -1)) * (1.0 / math.sqrt(k_attn.size(-1)))
-        
-        k_idx = torch.arange(t_k, device=x.device).view(1, t_k)
-        q_limit = past_len + torch.arange(t_q, device=x.device).view(t_q, 1)
-        causal = k_idx <= q_limit
 
         #============== SDPA with masking ==============
         # didn't see improvement in the tokens throughput in GPU RTX 1650. Might be my GPU issue
@@ -154,19 +149,23 @@ class CausalSelfAttention(nn.Module):
         # no use-amp: 2050 tokens/s with or without SDPA
         # SDPA expects additive mask: 0 for allowed, -inf for blocked
 
-        attn_bias = torch.zeros((t_q, t_k), device=x.device, dtype=q.dtype)
-        attn_bias = attn_bias.masked_fill(~causal, float("-inf"))
-        attn_bias = attn_bias.view(1, 1, t_q, t_k)
-
         if past_key_values is None:
             y = F.scaled_dot_product_attention(
                 q,                      # [B, H, Tq, D]
                 k_attn,                 # [B, H, Tk, D]
                 v_attn,                 # [B, H, Tk, D]
                 dropout_p=0.0,          # set >0 only if you add training dropout
-                is_causal=True,         # mask already encodes cache-aware causality
+                is_causal=True,     
             )
         else:
+            k_idx = torch.arange(t_k, device=x.device).view(1, t_k)
+            q_limit = past_len + torch.arange(t_q, device=x.device).view(t_q, 1)
+            causal = k_idx <= q_limit
+
+            attn_bias = torch.zeros((t_q, t_k), device=x.device, dtype=q.dtype)
+            attn_bias = attn_bias.masked_fill(~causal, float("-inf"))
+            attn_bias = attn_bias.view(1, 1, t_q, t_k)
+            
             y = F.scaled_dot_product_attention(
                 q,                      # [B, H, Tq, D]
                 k_attn,                 # [B, H, Tk, D]
