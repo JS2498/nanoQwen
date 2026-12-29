@@ -3,12 +3,16 @@
 # Pushes a Kaggle kernel that clones nanoQwen at <ref> and runs kaggle/jobs/<job>.sh.
 # Nothing runs locally. The ref must already be pushed to GitHub.
 # Optional env: WANDB_ONLINE=1   KAGGLE_DATASETS="owner/ds1,owner/ds2"   KAGGLE_SLUG=nanoqwen-runner
+#               KAGGLE_KERNELS="owner/kernel"  (attach another kernel's output, e.g. a token cache)
+#               KAGGLE_GPU=0  (CPU-only session: does not use GPU quota)
 set -euo pipefail
 
 job="${1:?usage: kaggle/launch.sh <job> [ref]}"
 ref="${2:-$(git rev-parse HEAD)}"
 slug="${KAGGLE_SLUG:-nanoqwen-runner}"
 datasets="${KAGGLE_DATASETS:-}"
+kernels="${KAGGLE_KERNELS:-}"
+gpu="${KAGGLE_GPU:-1}"
 # WANDB_ONLINE=1 attaches the private key dataset (see kaggle/README.md)
 if [ "${WANDB_ONLINE:-0}" = "1" ]; then datasets="${datasets:+$datasets,}${KAGGLE_SECRETS_DATASET:-jayanths21/nanoqwen-secrets}"; fi
 root="$(git rev-parse --show-toplevel)"
@@ -29,15 +33,15 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 sed -e "s/__REF__/$sha/" -e "s/__JOB__/$job/" "$root/kaggle/run.py" > "$tmp/run.py"
-python3 - "$tmp" "$user" "$slug" "$datasets" <<'EOF'
+python3 - "$tmp" "$user" "$slug" "$datasets" "$kernels" "$gpu" <<'EOF'
 import json, sys
-tmp, user, slug, ds = sys.argv[1:5]
+tmp, user, slug, ds, ks, gpu = sys.argv[1:7]
 json.dump({
     "id": f"{user}/{slug}", "title": slug, "code_file": "run.py",
     "language": "python", "kernel_type": "script", "is_private": True,
-    "enable_gpu": True, "enable_internet": True,
+    "enable_gpu": gpu == "1", "enable_internet": True,
     "dataset_sources": [d for d in ds.split(",") if d],
-    "kernel_sources": [], "competition_sources": [], "model_sources": [],
+    "kernel_sources": [k for k in ks.split(",") if k], "competition_sources": [], "model_sources": [],
 }, open(f"{tmp}/kernel-metadata.json", "w"), indent=2)
 EOF
 
