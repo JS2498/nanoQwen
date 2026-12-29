@@ -14,6 +14,28 @@ for i in range(torch.cuda.device_count()):
 EOF
 echo "== Inputs =="; ls /kaggle/input 2>&1 | head
 echo "== Smoke tests =="
+echo "[$(date +%T)] gpu probe"
+# First CUDA kernels: catches a torch build without kernels for this GPU (slow PTX JIT or errors).
+timeout 10m python - <<'PY'
+import time, torch, torch.nn.functional as F
+print("cuda", torch.version.cuda, "| built for", torch.cuda.get_arch_list(), "| gpu capability", torch.cuda.get_device_capability(0))
+def timed(name, fn):
+    torch.cuda.synchronize(); t = time.time(); fn(); torch.cuda.synchronize()
+    print(f"  {name:<28} {time.time() - t:7.2f} s", flush=True)
+a = torch.randn(1024, 1024, device="cuda")
+timed("first fp32 matmul", lambda: a @ a)
+timed("fp16 matmul", lambda: a.half() @ a.half())
+q = torch.randn(8, 12, 1024, 64, device="cuda", dtype=torch.float16)
+timed("sdpa causal fp16", lambda: F.scaled_dot_product_attention(q, q, q, is_causal=True))
+lin = torch.nn.Linear(768, 768).cuda()
+opt = torch.optim.AdamW(lin.parameters(), fused=True)
+scaler = torch.amp.GradScaler("cuda")
+def step():
+    with torch.autocast("cuda", dtype=torch.float16):
+        loss = lin(torch.randn(64, 768, device="cuda")).float().pow(2).mean()
+    scaler.scale(loss).backward(); scaler.step(opt); scaler.update()
+timed("fused adamw + scaler step", step)
+PY
 echo "[$(date +%T)] data"
 # Prefer an attached Kaggle dataset holding fineweb_edu.txt (one doc per line, e.g.
 # KAGGLE_DATASETS=jayanths21/fineweb-edu); otherwise stream 20k docs from Hugging Face.
