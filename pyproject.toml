@@ -8,16 +8,24 @@ dependencies = [
   "torch",
   "transformers",
   "accelerate",
+  "datasets",
+  "numpy",
 ]
 
 [project.optional-dependencies]
 dev = [
   "pytest",
 ]
+wandb = [
+  "wandb",
+]
 
 [build-system]
 requires = ["hatchling>=1.24.0"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nanoqwen"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
