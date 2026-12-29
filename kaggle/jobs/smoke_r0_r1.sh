@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Environment smoke check. Informational: reports, aborts on test failures.
 set -euo pipefail
+export PYTHONUNBUFFERED=1  # flush prints so tee/logs show progress
+# Each stage has a time limit: a stall fails the job (and returns logs) instead of burning GPU quota.
 echo "== GPU =="; nvidia-smi --query-gpu=name,memory.total --format=csv 2>&1 | head -5
 echo "== Python / torch =="
 python - <<'EOF'
@@ -12,9 +14,12 @@ for i in range(torch.cuda.device_count()):
 EOF
 echo "== Inputs =="; ls /kaggle/input 2>&1 | head
 echo "== Smoke tests =="
-python scripts/download_dataset.py --out "data/fineweb_edu_20k.txt" --dataset HuggingFaceFW/fineweb-edu --name sample-10BT --streaming --max-samples 20000
-python -m nanoqwen.train --arch gpt2 --tokenizer-name gpt2 --train-file-name "fineweb_edu_20k.txt" --seed 42 --hidden-size 768 --n-layer 12 --n-head 12 --block-size 1024 --use-amp --max-steps 100 --minibatch-size 8 --save-interval 50 --eval-iters 20 --checkpoint-dir /tmp/ckpt_r0  2>&1 | tee "$NANOQWEN_OUT/r0.log"
+echo "[$(date +%T)] download"
+timeout 20m python scripts/download_dataset.py --out "data/fineweb_edu_20k.txt" --dataset HuggingFaceFW/fineweb-edu --name sample-10BT --streaming --max-samples 20000
+echo "[$(date +%T)] R0 train"
+timeout 30m python -m nanoqwen.train --arch gpt2 --tokenizer-name gpt2 --train-file-name "fineweb_edu_20k.txt" --seed 42 --hidden-size 768 --n-layer 12 --n-head 12 --block-size 1024 --use-amp --max-steps 100 --minibatch-size 8 --save-interval 50 --eval-iters 20 --checkpoint-dir /tmp/ckpt_r0  2>&1 | tee "$NANOQWEN_OUT/r0.log"
 ls -lh /tmp/ckpt_r0 | head
-python -m nanoqwen.train --arch qwen3 --tokenizer-name gpt2 --train-file-name "fineweb_edu_20k.txt" --seed 42 --hidden-size 768 --n-layer 12 --n-head 12 --n-kv-head 6 --head-dim 64 --block-size 1024 --use-amp --max-steps 100 --minibatch-size 8 --save-interval 50 --eval-iters 20 --checkpoint-dir /tmp/ckpt_r1  2>&1 | tee "$NANOQWEN_OUT/r1.log"
+echo "[$(date +%T)] R1 train"
+timeout 30m python -m nanoqwen.train --arch qwen3 --tokenizer-name gpt2 --train-file-name "fineweb_edu_20k.txt" --seed 42 --hidden-size 768 --n-layer 12 --n-head 12 --n-kv-head 6 --head-dim 64 --block-size 1024 --use-amp --max-steps 100 --minibatch-size 8 --save-interval 50 --eval-iters 20 --checkpoint-dir /tmp/ckpt_r1  2>&1 | tee "$NANOQWEN_OUT/r1.log"
 ls -lh /tmp/ckpt_r1 | head
-echo "== done =="
+echo "[$(date +%T)] == done =="
