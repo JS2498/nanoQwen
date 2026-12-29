@@ -369,7 +369,7 @@ def train(args: argparse.Namespace) -> None:
     if distributed:
         if master_process:
             dm = HFTokenDataModule(
-                model_name=args.model_name,
+                model_name=args.tokenizer_name,
                 data_dir=args.data_dir,
                 file_name=args.train_file_name,
                 val_file_name=args.val_file_name,
@@ -382,7 +382,7 @@ def train(args: argparse.Namespace) -> None:
         
         if not master_process:
             dm = HFTokenDataModule(
-                model_name=args.model_name,
+                model_name=args.tokenizer_name,
                 data_dir=args.data_dir,
                 file_name=args.train_file_name,
                 val_file_name=args.val_file_name,
@@ -395,7 +395,7 @@ def train(args: argparse.Namespace) -> None:
 
     else:
         dm = HFTokenDataModule(
-            model_name=args.model_name,
+            model_name=args.tokenizer_name,
             data_dir=args.data_dir,
             file_name=args.train_file_name,
             val_file_name=args.val_file_name,
@@ -601,7 +601,8 @@ def train(args: argparse.Namespace) -> None:
                     f"val_loss: {val_loss:>9.6f} | "
                     f"lr: {lr:>8.2e} | "
                     f"time: {dt_ms:>6.2f}ms | "
-                    f"tokens_per_sec: {tok_per_sec:>9.2f}"
+                    f"tokens_per_sec: {tok_per_sec:>9.2f} |"
+                    f"scaler: {scaler.get_scale():>8.2e}"
                 )
                 if wandb_run is not None:
                     wandb_run.log(
@@ -646,7 +647,7 @@ def train(args: argparse.Namespace) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train nanoQwen from scratch on a local text file")
-    parser.add_argument("--model-name", type=str, default="Qwen/Qwen3-0.6B", help="HF model name for tokenizer")
+    parser.add_argument("--tokenizer-name", type=str, default="Qwen/Qwen3-0.6B", help="HF model name for tokenizer")
     parser.add_argument("--arch", type=str, default="qwen3", choices=["qwen3", "gpt2"], help="Model architecture")
     parser.add_argument("--data-dir", type=str, default="data")
     parser.add_argument("--file-name", type=str, default=None, help="Deprecated alias for --train-file-name")
