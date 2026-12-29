@@ -14,6 +14,7 @@ import time
 REPO = "https://github.com/JS2498/nanoQwen"
 REF = "__REF__"
 JOB = "__JOB__"
+JOB_ARGS = "__JOB_ARGS__"  # optional arguments for the job script (JOB_ARGS="r0 1")
 
 WORK = pathlib.Path("/kaggle/working")
 OUT = WORK / "out"
@@ -50,7 +51,7 @@ sh(f"git -C {repo} checkout {REF}")
 commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
 started = time.time()
 (OUT / "provenance.json").write_text(
-    json.dumps({"repo": REPO, "ref": REF, "commit": commit, "job": JOB, "started_unix": started}, indent=2)
+    json.dumps({"repo": REPO, "ref": REF, "commit": commit, "job": JOB, "job_args": JOB_ARGS, "started_unix": started}, indent=2)
 )
 
 os.chdir(repo)
@@ -59,7 +60,7 @@ sh("pip install -q wandb datasets accelerate transformers", check=False)
 os.environ["PYTHONPATH"] = str(repo) + os.pathsep + os.environ.get("PYTHONPATH", "")
 os.environ["NANOQWEN_OUT"] = str(OUT)
 
-rc = sh(f"bash kaggle/jobs/{JOB}.sh 2>&1 | tee {OUT}/job.log; exit ${{PIPESTATUS[0]}}", check=False)
+rc = sh(f"bash kaggle/jobs/{JOB}.sh {JOB_ARGS} 2>&1 | tee {OUT}/job.log; exit ${{PIPESTATUS[0]}}", check=False)
 (OUT / "result.json").write_text(
     json.dumps({"job": JOB, "commit": commit, "exit_code": rc, "seconds": round(time.time() - started, 1)}, indent=2)
 )

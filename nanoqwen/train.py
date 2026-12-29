@@ -503,6 +503,7 @@ def train(args: argparse.Namespace) -> None:
             print(f"wandb disabled: {e}")
             wandb_run = None
 
+    session_t0 = time.perf_counter()
     for step in range(start_step, args.max_steps):
         t0 = time.perf_counter()
 
@@ -618,6 +619,23 @@ def train(args: argparse.Namespace) -> None:
                 if wandb_run is not None:
                     wandb_run.log({"checkpoint/step": step + 1}, step=global_step)
 
+        # Session time budget (e.g. Kaggle's 12 h limit): save and exit cleanly so the
+        # output is kept, then a later session resumes with --resume-from. The LR schedule
+        # still follows --max-steps. Rank 0 decides; all ranks must stop on the same step.
+        if args.max_session_minutes is not None and step < args.max_steps - 1:
+            stop = torch.tensor(
+                float((time.perf_counter() - session_t0) / 60 >= args.max_session_minutes), device=device
+            )
+            if distributed:
+                dist.broadcast(stop, src=0)
+            if stop.item():
+                if master_process:
+                    if (step + 1) % args.save_interval != 0:
+                        ckpt_file = Path(args.checkpoint_dir) / f"train_step_{step+1:06d}.pt"
+                        save_checkpoint(ckpt_file, raw_model, optimizer, step, args)
+                    print(f"session budget of {args.max_session_minutes} min reached: saved at step {step + 1}, stopping")
+                break
+
 
     if device == "cuda":
         torch.cuda.synchronize()
@@ -665,6 +683,7 @@ if __name__ == "__main__":
     parser.add_argument("--log-interval", type=int, default=20)
     parser.add_argument("--eval-iters", type=int, default=200)
     parser.add_argument("--save-interval", type=int, default=2000)
+    parser.add_argument("--max-session-minutes", type=float, default=None, help="save and stop after this long (resume later)")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints")
     parser.add_argument("--resume-from", type=str, default=None)
     parser.add_argument("--learning-rate", type=float, default=3e-4)

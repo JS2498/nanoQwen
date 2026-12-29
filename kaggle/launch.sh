@@ -5,6 +5,7 @@
 # Optional env: WANDB_ONLINE=1   KAGGLE_DATASETS="owner/ds1,owner/ds2"   KAGGLE_SLUG=nanoqwen-runner
 #               KAGGLE_KERNELS="owner/kernel"  (attach another kernel's output, e.g. a token cache)
 #               KAGGLE_GPU=0  (CPU-only session: does not use GPU quota)
+#               JOB_ARGS="r0 1"  (arguments passed to the job script)
 set -euo pipefail
 
 job="${1:?usage: kaggle/launch.sh <job> [ref]}"
@@ -13,6 +14,8 @@ slug="${KAGGLE_SLUG:-nanoqwen-runner}"
 datasets="${KAGGLE_DATASETS:-}"
 kernels="${KAGGLE_KERNELS:-}"
 gpu="${KAGGLE_GPU:-1}"
+job_args="${JOB_ARGS:-}"
+case "$job_args" in *[!a-zA-Z0-9_.\ -]*) echo "ERROR: JOB_ARGS may only hold letters, digits, spaces, _ . -"; exit 1;; esac
 # WANDB_ONLINE=1 attaches the private key dataset (see kaggle/README.md)
 if [ "${WANDB_ONLINE:-0}" = "1" ]; then datasets="${datasets:+$datasets,}${KAGGLE_SECRETS_DATASET:-jayanths21/nanoqwen-secrets}"; fi
 root="$(git rev-parse --show-toplevel)"
@@ -32,7 +35,7 @@ EOF
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-sed -e "s/__REF__/$sha/" -e "s/__JOB__/$job/" "$root/kaggle/run.py" > "$tmp/run.py"
+sed -e "s/__REF__/$sha/" -e "s/__JOB_ARGS__/$job_args/" -e "s/__JOB__/$job/" "$root/kaggle/run.py" > "$tmp/run.py"
 python3 - "$tmp" "$user" "$slug" "$datasets" "$kernels" "$gpu" <<'EOF'
 import json, sys
 tmp, user, slug, ds, ks, gpu = sys.argv[1:7]
@@ -45,7 +48,7 @@ json.dump({
 }, open(f"{tmp}/kernel-metadata.json", "w"), indent=2)
 EOF
 
-echo "pushing $user/$slug  job=$job  commit=$sha"
+echo "pushing $user/$slug  job=$job $job_args  commit=$sha"
 kaggle kernels push -p "$tmp"
 echo "status : kaggle kernels status $user/$slug"
 echo "output : kaggle kernels output $user/$slug -p ./kaggle_out/$job"
