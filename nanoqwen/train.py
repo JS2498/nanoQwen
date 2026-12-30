@@ -143,7 +143,7 @@ def load_checkpoint(
     scaler_state = checkpoint.get("scaler_state_dict")
     if scaler_state:
         scaler.load_state_dict(scaler_state)
-        
+
     # resume from next step
     return int(checkpoint["step"]) + 1
 
@@ -301,8 +301,9 @@ def estimate_val_loss(
 ) -> tuple[float, float]:
     model.eval()
     losses = []
-    for _ in range(eval_iters):
-        xb, yb = dm.get_batch("val", batch_size, block_size, device=device)
+    for eval_index in range(eval_iters):
+        xb, yb = dm.get_window_batch("val", eval_index, batch_size, block_size, device=device)
+
         if device == "cuda" and use_amp:
             with torch.autocast(device_type="cuda", dtype=torch.float16):
                 _, loss = model(xb, yb)
@@ -367,11 +368,11 @@ def train(args: argparse.Namespace) -> None:
     else:
         device = args.device
 
-    seed = args.seed + rank  # ensure different seed for each process in distributed training
-    torch.manual_seed(seed)
+    per_rank_seed = args.seed + rank  # different dropout masks per GPU; weights are synced by DDP anyway
+    torch.manual_seed(per_rank_seed)
 
     if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+        torch.cuda.manual_seed_all(per_rank_seed)
 
 
     if distributed:
@@ -382,7 +383,7 @@ def train(args: argparse.Namespace) -> None:
                 file_name=args.train_file_name,
                 val_file_name=args.val_file_name,
                 train_split=args.train_split,
-                seed=seed,
+                window_seed=args.seed,
                 token_cache_dir=args.token_cache_dir,
                 rebuild_token_cache=args.rebuild_token_cache,
             )
@@ -395,7 +396,7 @@ def train(args: argparse.Namespace) -> None:
                 file_name=args.train_file_name,
                 val_file_name=args.val_file_name,
                 train_split=args.train_split,
-                seed=seed,
+                window_seed=args.seed,
                 token_cache_dir=args.token_cache_dir,
                 rebuild_token_cache=False,
             )
@@ -408,7 +409,7 @@ def train(args: argparse.Namespace) -> None:
             file_name=args.train_file_name,
             val_file_name=args.val_file_name,
             train_split=args.train_split,
-            seed=seed,
+            window_seed=args.seed,
             token_cache_dir=args.token_cache_dir,
             rebuild_token_cache=args.rebuild_token_cache,
         )
@@ -513,7 +514,6 @@ def train(args: argparse.Namespace) -> None:
 
     session_t0 = time.perf_counter()
     for step in range(start_step, args.max_steps):
-        dm._rng.manual_seed(seed * 1_000_003 + step)
 
         t0 = time.perf_counter()
 
@@ -533,7 +533,7 @@ def train(args: argparse.Namespace) -> None:
 
         for micro_step in range(args.grad_accum_steps):
             # xb, yb = dm.get_batch("train", args.minibatch_size, args.block_size, device=device)
-            xb, yb = dm.get_batch("train", args.minibatch_size, args.block_size, device=device, rank=rank, world_size=world_size)
+            xb, yb = dm.get_window_batch("train", step * args.grad_accum_steps + micro_step, args.minibatch_size, args.block_size, device=device, rank=rank, world_size=world_size)
 
             if device == "cuda" and args.use_amp:
                 with torch.autocast(device_type="cuda", dtype=torch.float16):

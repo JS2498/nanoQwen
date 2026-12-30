@@ -37,9 +37,9 @@ class HFTokenDataModule:
         file_name: str = "input.txt",
         val_file_name: str | None = None,
         train_split: float = 0.9,
-        seed: int = 1337,
         token_cache_dir: str = "data/cache",
         rebuild_token_cache: bool = False,
+        window_seed: int = 1337,
     ) -> None:
         if not (0.0 < train_split < 1.0):
             raise ValueError("train_split must be between 0 and 1")
@@ -60,8 +60,10 @@ class HFTokenDataModule:
         self.cache_dir = Path(token_cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
-        self._rng = torch.Generator()
-        self._rng.manual_seed(seed)
+        # Shuffled windowing. Pass the same window_seed on every rank (args.seed, not seed + rank):
+        # all ranks must share one window order, so that their slices of it never overlap.
+        self.window_seed = window_seed
+        self._window_order_by_epoch: dict[int, np.ndarray] = {}
 
         if self.val_data_path is not None:
             train_bin, train_count = self._build_or_load_cache(self.data_path, "train", rebuild_token_cache)
@@ -136,42 +138,80 @@ class HFTokenDataModule:
     def decode(self, ids: list[int]) -> str:
         return self.tokenizer.decode(ids, skip_special_tokens=True)
 
-    def get_batch(
+    def _window_order(self, epoch: int, num_train_windows: int) -> np.ndarray:
+        """Return the shuffled order of train windows for one epoch (cached, same on every rank).
+
+        Args:
+            epoch: 0 for the first pass over the data, 1 for the second, ...
+            num_train_windows: n, computed in get_window_batch.
+
+        Returns:
+            int64 array of shape [n]: a permutation of 0 .. n - 1.
+        """
+        if epoch not in self._window_order_by_epoch:
+            generator = torch.Generator()
+            generator.manual_seed(self.window_seed + epoch)
+            self._window_order_by_epoch[epoch] = torch.randperm(num_train_windows, generator=generator).numpy()
+        return self._window_order_by_epoch[epoch]
+
+    def get_window_batch(
         self,
         split: str,
+        batch_index: int,
         batch_size: int,
         block_size: int,
         device: str | torch.device = "cpu",
         rank: int = 0,
         world_size: int = 1,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Return the batch_index-th batch of whole windows: shuffled for train, in file order for val.
+
+        Window w covers inputs data[w*T : w*T + T] and targets data[w*T + 1 : w*T + T + 1]:
+        inputs never overlap, and the last window needs one spare token for its final target.
+        Nothing changes between calls (the shuffled order depends only on window_seed and the
+        epoch), so the same arguments always give the same batch: that is what makes resume exact. In DDP, ranks take adjacent, non-overlapping slices of the same order.
+
+        Args:
+            split: "train" or "val".
+            batch_index: global micro-batch counter. Train: step * grad_accum_steps + micro_step.
+                Val: 0 .. eval_iters - 1, so every eval measures the same text.
+            batch_size: B, windows per rank in this micro-batch.
+            block_size: T, tokens per window.
+            device: where to put the tensors.
+            rank: this process's DDP rank.
+            world_size: number of DDP processes.
+
+        Returns:
+            x: [B, T] int64 input ids.
+            y: [B, T] int64 target ids: y[:, t] is the token after x[:, t].
+        """
         if split not in {"train", "val"}:
             raise ValueError("split must be one of {'train', 'val'}")
-
         data = self.train_data if split == "train" else self.val_data
-        n = len(data)
-        if n <= block_size:
-            raise ValueError(f"block_size={block_size} is too large for {split} split of length {n}")
+        num_windows = (len(data) - 1) // block_size  # whole windows that fit, keeping 1 spare token for the last target
 
-        # Calculate the starting positions for each sequence in the batch
-        
-        max_start = n - block_size
-        num_slots = (max_start - rank + world_size - 1) // world_size
-        choice = torch.randint(0, num_slots, (batch_size,), generator=self._rng)
-        starts = (rank + choice * world_size).tolist()
-        # starts = torch.randint(
-        #     low=0,
-        #     high=n - block_size,
-        #     size=(batch_size,),
-        #     generator=self._rng,
-        # ).tolist()
+        # Positions count windows handed out since step 0. Each batch_index hands out
+        # world_size * batch_size of them; rank r takes the r-th group of batch_size.
+        first_position = batch_index * world_size * batch_size + rank * batch_size
+
+        # Map each position to a window id. Train: look it up in that epoch's shuffled order, computing the
+        # epoch per row because one batch can cross an epoch boundary. Val: file order, wrapping at the end.
+        positions = [first_position + i for i in range(batch_size)]
+        if split == "train":
+            epochs = [pos // num_windows for pos in positions]
+            offsets = [pos % num_windows for pos in positions]
+            window_ids = [self._window_order(ep, num_windows)[off] for ep, off in zip(epochs, offsets)]
+        elif split == "val":
+            window_ids = [position % num_windows for position in positions]
 
         x_np = np.empty((batch_size, block_size), dtype=np.int64)
         y_np = np.empty((batch_size, block_size), dtype=np.int64)
 
-        for i, s in enumerate(starts):
-            x_np[i] = data[s : s + block_size]
-            y_np[i] = data[s + 1 : s + block_size + 1]
+        # Window w starts at token w * T: inputs are its T tokens, targets the same span one token later.
+        for i, window_id in enumerate(window_ids):
+            window_start = window_id * block_size
+            x_np[i] = data[window_start : window_start + block_size]
+            y_np[i] = data[window_start + 1 : window_start + block_size + 1]
 
         x = torch.from_numpy(x_np)
         y = torch.from_numpy(y_np)
