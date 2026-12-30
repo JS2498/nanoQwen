@@ -87,6 +87,7 @@ def save_checkpoint(
     model: Qwen,
     optimizer: torch.optim.Optimizer,
     step: int,
+    scaler_state_dict: dict | None,
     args: argparse.Namespace,
 ) -> None:
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +96,7 @@ def save_checkpoint(
             "step": step,
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
+            "scaler_state_dict": scaler_state_dict,
             "args": vars(args),
         },
         ckpt_path,
@@ -105,6 +107,7 @@ def load_checkpoint(
     ckpt_path: Path,
     model: Qwen,
     optimizer: torch.optim.Optimizer,
+    scaler: torch.cuda.amp.GradScaler,
     device: str,
 ) -> int:
     try:
@@ -136,6 +139,11 @@ def load_checkpoint(
 
     model.load_state_dict(model_state)
     optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+
+    scaler_state = checkpoint.get("scaler_state_dict")
+    if scaler_state:
+        scaler.load_state_dict(scaler_state)
+        
     # resume from next step
     return int(checkpoint["step"]) + 1
 
@@ -448,7 +456,7 @@ def train(args: argparse.Namespace) -> None:
         resume_path = Path(args.resume_from)
         if not resume_path.exists():
             raise FileNotFoundError(f"Checkpoint not found: {resume_path}")
-        start_step = load_checkpoint(resume_path, model, optimizer, device)
+        start_step = load_checkpoint(resume_path, model, optimizer, scaler, device)
         print(f"resumed_from: {resume_path} | start_step: {start_step}")
 
     if distributed:
@@ -505,6 +513,8 @@ def train(args: argparse.Namespace) -> None:
 
     session_t0 = time.perf_counter()
     for step in range(start_step, args.max_steps):
+        dm._rng.manual_seed(seed * 1_000_003 + step)
+
         t0 = time.perf_counter()
 
         lr = build_lr(
@@ -545,7 +555,15 @@ def train(args: argparse.Namespace) -> None:
         
         if distributed:
             dist.all_reduce(train_loss, op=dist.ReduceOp.AVG)
+        
         # optimizer.step()
+
+        scaler.unscale_(optimizer)  # unscale the gradients before clipping
+
+        max_norm = args.grad_clip if args.grad_clip > 0 else float('inf')
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=max_norm)
+        grad_norm = grad_norm.item()
+
         scaler.step(optimizer)
         scaler.update()
 
@@ -581,6 +599,7 @@ def train(args: argparse.Namespace) -> None:
                         "train/lr": lr,
                         "train/tokens_per_sec": tok_per_sec,
                         "train/tokens_seen": global_step * args.minibatch_size * args.grad_accum_steps * args.block_size * world_size,
+                        "train/grad_norm": grad_norm,
                     },
                     step=global_step,
                 )
@@ -602,8 +621,9 @@ def train(args: argparse.Namespace) -> None:
                     f"val_loss: {val_loss:>9.6f} | "
                     f"lr: {lr:>8.2e} | "
                     f"time: {dt_ms:>6.2f}ms | "
-                    f"tokens_per_sec: {tok_per_sec:>9.2f} |"
-                    f"scaler: {scaler.get_scale():>8.2e}"
+                    f"tokens_per_sec: {tok_per_sec:>9.2f} | "
+                    f"scaler: {scaler.get_scale():>8.2e} | "
+                    f"grad_norm: {grad_norm:>8.2e}"
                 )
                 if wandb_run is not None:
                     wandb_run.log(
@@ -615,25 +635,29 @@ def train(args: argparse.Namespace) -> None:
                     )
             if ((step + 1) % args.save_interval == 0) or (step == args.max_steps - 1):
                 ckpt_file = Path(args.checkpoint_dir) / f"train_step_{step+1:06d}.pt"
-                save_checkpoint(ckpt_file, raw_model, optimizer, step, args)
+                save_checkpoint(ckpt_file, raw_model, optimizer, step, scaler.state_dict(), args)
                 if wandb_run is not None:
                     wandb_run.log({"checkpoint/step": step + 1}, step=global_step)
 
         # Session time budget (e.g. Kaggle's 12 h limit): save and exit cleanly so the
         # output is kept, then a later session resumes with --resume-from. The LR schedule
         # still follows --max-steps. Rank 0 decides; all ranks must stop on the same step.
-        if args.max_session_minutes is not None and step < args.max_steps - 1:
-            stop = torch.tensor(
-                float((time.perf_counter() - session_t0) / 60 >= args.max_session_minutes), device=device
+
+        if step < args.max_steps - 1:
+            time_up = (
+                args.max_session_minutes is not None
+                and (time.perf_counter() - session_t0) / 60 >= args.max_session_minutes
             )
+            steps_up = args.stop_after_steps is not None and step - start_step + 1 >= args.stop_after_steps
+            stop = torch.tensor(float(time_up or steps_up), device=device)
             if distributed:
                 dist.broadcast(stop, src=0)
             if stop.item():
                 if master_process:
                     if (step + 1) % args.save_interval != 0:
                         ckpt_file = Path(args.checkpoint_dir) / f"train_step_{step+1:06d}.pt"
-                        save_checkpoint(ckpt_file, raw_model, optimizer, step, args)
-                    print(f"session budget of {args.max_session_minutes} min reached: saved at step {step + 1}, stopping")
+                        save_checkpoint(ckpt_file, raw_model, optimizer, step, scaler.state_dict(),  args)
+                    print(f"stopping early ({'time budget' if time_up else 'stop-after-steps'}): saved at step {step + 1}")
                 break
 
 
@@ -680,6 +704,7 @@ if __name__ == "__main__":
     parser.add_argument("--grad-accum-steps", type=int, default=1)
     parser.add_argument("--block-size", type=int, default=240)
     parser.add_argument("--max-steps", type=int, default=500)
+    parser.add_argument("--stop-after-steps", type=int, default=None, help="stop training after this many steps")
     parser.add_argument("--log-interval", type=int, default=20)
     parser.add_argument("--eval-iters", type=int, default=200)
     parser.add_argument("--save-interval", type=int, default=2000)
@@ -689,6 +714,7 @@ if __name__ == "__main__":
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--warmup-steps", type=int, default=20)
     parser.add_argument("--weight-decay", type=float, default=0.1)
+    parser.add_argument("--grad-clip", type=float, default=1.0)
 
     parser.add_argument("--lr-scheduler", type=str, default="cosine", choices=["constant", "cosine"])
     parser.add_argument("--min-lr-ratio", type=float, default=0.1)
