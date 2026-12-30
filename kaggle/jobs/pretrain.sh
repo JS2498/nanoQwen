@@ -17,7 +17,7 @@ common=(--tokenizer-name gpt2 --train-file-name fineweb_edu_1m.txt --train-split
         --hidden-size 768 --n-layer 12 --n-head 12 --block-size 1024 --minibatch-size 8
         --grad-accum-steps "$ACCUM" --max-steps "$STEPS" --learning-rate 6e-4 --warmup-steps 100
         --lr-scheduler cosine --min-lr-ratio 0.1 --weight-decay 0.1 --grad-clip 1.0 --use-amp
-        --log-interval 10 --eval-iters 20 --save-interval 100 --max-session-minutes "$MAX_MIN"
+        --log-interval 10 --eval-iters 50 --save-interval 100 --max-session-minutes "$MAX_MIN"
         --use-wandb --wandb-project nanoqwen --wandb-run-name "$run-1b" --wandb-run-id "nanoqwen-$run-1b-v1"
         --wandb-resume allow)
 case "$run" in

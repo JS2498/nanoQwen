@@ -609,7 +609,7 @@ def train(args: argparse.Namespace) -> None:
                 val_loss, val_ppl = estimate_val_loss(
                     model=raw_model,
                     dm=dm,
-                    batch_size=args.minibatch_size * args.grad_accum_steps,
+                    batch_size=args.minibatch_size,  # one micro-batch at a time: B * accum sequences at once would OOM
                     block_size=args.block_size,
                     eval_iters=args.eval_iters,
                     device=device,
