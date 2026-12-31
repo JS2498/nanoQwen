@@ -91,6 +91,9 @@ def save_checkpoint(
     args: argparse.Namespace,
 ) -> None:
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a temporary name, then rename: a save that dies halfway (full disk, killed
+    # session) never leaves a truncated file under a name that resume would pick up.
+    tmp_path = ckpt_path.with_suffix(".tmp")
     torch.save(
         {
             "step": step,
@@ -99,8 +102,14 @@ def save_checkpoint(
             "scaler_state_dict": scaler_state_dict,
             "args": vars(args),
         },
-        ckpt_path,
+        tmp_path,
     )
+    os.replace(tmp_path, ckpt_path)
+    # Delete all but the newest keep_last_checkpoints, so a long run cannot fill the disk.
+    if args.keep_last_checkpoints > 0:
+        older_checkpoints = sorted(ckpt_path.parent.glob("train_step_*.pt"))[: -args.keep_last_checkpoints]
+        for old_checkpoint in older_checkpoints:
+            old_checkpoint.unlink()
 
 
 def load_checkpoint(
@@ -708,6 +717,8 @@ if __name__ == "__main__":
     parser.add_argument("--log-interval", type=int, default=20)
     parser.add_argument("--eval-iters", type=int, default=200)
     parser.add_argument("--save-interval", type=int, default=2000)
+    parser.add_argument("--keep-last-checkpoints", type=int, default=0,
+                        help="delete older train_step_*.pt after each save; 0 keeps all")
     parser.add_argument("--max-session-minutes", type=float, default=None, help="save and stop after this long (resume later)")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints")
     parser.add_argument("--resume-from", type=str, default=None)

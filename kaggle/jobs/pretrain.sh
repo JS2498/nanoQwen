@@ -17,7 +17,7 @@ common=(--tokenizer-name gpt2 --train-file-name fineweb_edu_1m.txt --train-split
         --hidden-size 768 --n-layer 12 --n-head 12 --block-size 1024 --minibatch-size 8
         --grad-accum-steps "$ACCUM" --max-steps "$STEPS" --learning-rate 6e-4 --warmup-steps 100
         --lr-scheduler cosine --min-lr-ratio 0.1 --weight-decay 0.1 --grad-clip 1.0 --use-amp
-        --log-interval 10 --eval-iters 50 --save-interval 100 --max-session-minutes "$MAX_MIN"
+        --log-interval 10 --eval-iters 50 --save-interval 100 --keep-last-checkpoints 2 --max-session-minutes "$MAX_MIN"
         --use-wandb --wandb-project nanoqwen --wandb-run-name "$run-1b" --wandb-run-id "nanoqwen-$run-1b-v1"
         --wandb-resume allow)
 case "$run" in
@@ -40,7 +40,9 @@ head -n 1000000 "$src" > data/fineweb_edu_1m.txt   # data.py needs the text file
 
 resume=()
 if [ "$session" -gt 1 ]; then
-  prev="$(find /kaggle/input -path "*nanoqwen-$run-s$((session - 1))*" -name 'train_step_*.pt' 2>/dev/null | sort | tail -1 || true)"
+  # Newest complete checkpoint: a save cut off mid-write (e.g. full disk) is not a valid zip.
+  prev="$(find /kaggle/input -path "*nanoqwen-$run-s$((session - 1))*" -name 'train_step_*.pt' 2>/dev/null | sort -r \
+    | python -c "import sys, zipfile; print(next((p for p in sys.stdin.read().split() if zipfile.is_zipfile(p)), ''))")"
   [ -n "$prev" ] || { echo "ERROR: no checkpoint from session $((session - 1)) attached"; exit 1; }
   echo "resume from $prev"
   resume=(--resume-from "$prev")
@@ -51,7 +53,8 @@ echo "[$(date +%T)] train $run session $session"
 timeout 690m torchrun --standalone --nproc_per_node=2 -m nanoqwen.train "${arch[@]}" "${common[@]}" \
   --token-cache-dir "$(dirname "$cache_bin")" --checkpoint-dir "$ckpt" "${resume[@]}"
 
-# Keep only the newest checkpoint in the output (each is 1.4 GB; the output limit is 20 GB).
+# Keep only the newest checkpoint in the output (each is 1.15 GB; the output limit is 20 GB).
+# train.py already keeps the last 2 while running (--keep-last-checkpoints).
 ls -1 "$ckpt"/train_step_*.pt | sort | head -n -1 | xargs -r rm -f
 ls -lh "$ckpt"
 echo "[$(date +%T)] == done =="
