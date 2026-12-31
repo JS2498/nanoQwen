@@ -105,7 +105,7 @@ class CausalSelfAttention(nn.Module):
         if end > self.cos.size(2):
             raise ValueError(
                 f"RoPE position out of range: end={end}, max={self.cos.size(2)}. "
-                "Increase max_position_embeddings or enforce cache/window trimming."
+                "The input sequence is too long for the model's context length."
             )
 
         cos = self.cos[:, :, start:end, :].to(dtype=q.dtype, device=q.device)
@@ -119,10 +119,10 @@ class CausalSelfAttention(nn.Module):
             k_cat = torch.cat([past_k, k], dim=2)
             v_cat = torch.cat([past_v, v], dim=2)
 
-            max_ctx = self.cos.size(2)
-            if k_cat.size(2) > max_ctx:
-                k_cat = k_cat[:, :, -max_ctx:, :].contiguous()
-                v_cat = v_cat[:, :, -max_ctx:, :].contiguous()
+            # max_ctx = self.cos.size(2)
+            # if k_cat.size(2) > max_ctx:
+            #     k_cat = k_cat[:, :, -max_ctx:, :].contiguous()
+            #     v_cat = v_cat[:, :, -max_ctx:, :].contiguous()
         else:
             k_cat = k
             v_cat = v
@@ -277,7 +277,7 @@ class Qwen(nn.Module):
         if past_key_values is not None and len(past_key_values) > 0 and past_key_values[0] is not None:
             past_len = int(past_key_values[0][0].size(2))
 
-        past_len = min(past_len, self.config.max_position_embeddings - 1)
+        # past_len = min(past_len, self.config.max_position_embeddings - 1)
         
         for i, block in enumerate(self.model["layers"]):
             x, present_kv = block(x, past_key_values=past_key_values[i], use_cache=use_cache, position_offset=past_len)
