@@ -7,8 +7,9 @@ import torch
 
 from nanoqwen.qwen3 import Qwen, QwenConfig
 
-LOGIT_TOLERANCE = 1e-5  # fp32 on CPU; cached and uncached paths do the same maths in a different order
-PROMPT_LENGTH = 5
+TINY_MODEL_LOGIT_TOLERANCE = 1e-5        # 2-layer random model; observed gap ~1e-7
+QWEN3_0_6B_LOGIT_TOLERANCE = 1e-4  # Qwen3-0.6B, 28 layers of fp32 rounding; worst gap on Kaggle 2.9e-5
+PROMPT_LENGTH = 6
 NUM_DECODE_STEPS = 8
 
 
@@ -121,7 +122,7 @@ class TestKVCache(unittest.TestCase):
         self.assertEqual(len(step_logits), tokens.shape[1] - PROMPT_LENGTH + 1)
         for k in range(len(step_logits)):
             with self.subTest(step=k):
-                self.assertTrue(torch.allclose(step_logits[k], full_logits[:, PROMPT_LENGTH + k - 1], atol=LOGIT_TOLERANCE))
+                self.assertTrue(torch.allclose(step_logits[k], full_logits[:, PROMPT_LENGTH + k - 1], atol=TINY_MODEL_LOGIT_TOLERANCE))
 
     def test_greedy_generation_is_identical_with_and_without_cache(self):
         """Greedy decoding picks exactly the same tokens with and without the cache."""
@@ -142,7 +143,7 @@ class TestKVCache(unittest.TestCase):
             single_row_step_logits = cached_step_logits(model, tokens[r:r + 1], PROMPT_LENGTH)
             for k in range(len(batched_step_logits)):
                 with self.subTest(row=r, step=k):
-                    self.assertTrue(torch.allclose(batched_step_logits[k][r:r + 1], single_row_step_logits[k], atol=LOGIT_TOLERANCE))
+                    self.assertTrue(torch.allclose(batched_step_logits[k][r:r + 1], single_row_step_logits[k], atol=TINY_MODEL_LOGIT_TOLERANCE))
 
     def test_decoding_past_the_context_limit_raises(self):
         """Feeding a token once the cache holds max_position_embeddings tokens raises, never clamps silently."""
@@ -164,7 +165,7 @@ class TestKVCache(unittest.TestCase):
         self.assertEqual(len(step_logits), tokens.shape[1] - PROMPT_LENGTH + 1)
         for k in range(len(step_logits)):
             with self.subTest(step=k):
-                self.assertTrue(torch.allclose(step_logits[k], full_logits[:, PROMPT_LENGTH + k - 1], atol=LOGIT_TOLERANCE))
+                self.assertTrue(torch.allclose(step_logits[k], full_logits[:, PROMPT_LENGTH + k - 1], atol=QWEN3_0_6B_LOGIT_TOLERANCE))
 
 
 if __name__ == "__main__":
