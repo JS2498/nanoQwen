@@ -522,6 +522,7 @@ def train(args: argparse.Namespace) -> None:
             wandb_run = None
 
     session_t0 = time.perf_counter()
+    global_step = start_step
     for step in range(start_step, args.max_steps):
 
         t0 = time.perf_counter()
@@ -689,7 +690,9 @@ def train(args: argparse.Namespace) -> None:
         print("\n=== Generated Text ===")
         print(generated)
         if wandb_run is not None:
-            wandb_run.log({"generation/text": generated}, step=args.max_steps)
+            # log at the last trained step, not max_steps: an early-stopped session would push W&B's
+            # step counter past the next session's steps, and W&B drops non-increasing steps
+            wandb_run.log({"generation/text": generated}, step=global_step)
             wandb_run.finish()
     
     if distributed:
